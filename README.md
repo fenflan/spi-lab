@@ -67,4 +67,14 @@ PYTHONPATH=. python3 examples/demo.py
 PYTHONPATH=. python3 -m pytest tests -q   # or run tests/test_spi_lab.py
 ```
 
+Export the literature table (one row per number, source and protocol
+included; SSIM a source did not report stays an empty cell) and validate
+the reference data before adding rows:
+
+```python
+from spi_lab import reference_csv, validate_reference
+assert validate_reference() == []
+open("reference.csv", "w", newline="").write(reference_csv())
+```
+
 MIT license. numpy only.

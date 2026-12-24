@@ -14,6 +14,8 @@ Reliability rules enforced here:
 - SSIM cells a source did not report are None ("not reported"), never
   estimated.
 """
+import csv
+import io
 import math
 
 # --- Empirical experience band: NO single source, do not cite as a result ---
@@ -133,3 +135,94 @@ def curve(ratios=(0.01, 0.04, 0.10, 0.25, 0.50)):
         rows.append({"cr": cr, "sim_low": round(lo, 2), "sim_high": round(hi, 2),
                      "real_low": round(rlo, 2), "real_high": round(rhi, 2)})
     return rows
+
+
+def validate_reference(groups=None, band=None):
+    """Return a list of data problems (empty when the reference is valid).
+
+    Intended for contributors adding literature rows: it enforces the
+    house rules mechanically -- every method needs a source, every group
+    a protocol, ratios strictly increasing within (0, 1], finite PSNR,
+    and SSIM either None (not reported, never estimated) or in [-1, 1].
+    """
+    groups = GROUPS if groups is None else groups
+    band = EXPERIENCE_BAND if band is None else band
+    errors = []
+    if not groups:
+        errors.append("no groups defined")
+    for key, group in groups.items():
+        for field in ("label", "protocol"):
+            if not str(group.get(field, "")).strip():
+                errors.append(f"{key}: missing {field}")
+        if not isinstance(group.get("comparable_within"), bool):
+            errors.append(f"{key}: comparable_within must be a bool")
+        methods = group.get("methods") or {}
+        if not methods:
+            errors.append(f"{key}: no methods")
+        for name, method in methods.items():
+            where = f"{key}/{name}"
+            if not str(method.get("source", "")).strip():
+                errors.append(f"{where}: missing source")
+            rows = method.get("rows") or []
+            if not rows:
+                errors.append(f"{where}: no rows")
+            prev_cr = 0.0
+            for row in rows:
+                if len(row) != 3:
+                    errors.append(f"{where}: row {row!r} is not (cr, psnr, ssim)")
+                    continue
+                cr, psnr_db, ssim = row
+                if not (isinstance(cr, (int, float)) and 0 < cr <= 1):
+                    errors.append(f"{where}: cr {cr!r} not in (0, 1]")
+                elif cr <= prev_cr:
+                    errors.append(f"{where}: cr {cr} not strictly increasing")
+                else:
+                    prev_cr = cr
+                if not (isinstance(psnr_db, (int, float))
+                        and math.isfinite(psnr_db)):
+                    errors.append(f"{where}: psnr {psnr_db!r} is not finite")
+                if ssim is not None and not (
+                        isinstance(ssim, (int, float)) and -1 <= ssim <= 1):
+                    errors.append(f"{where}: ssim {ssim!r} not None or in [-1, 1]")
+    prev_cr = 0.0
+    for cr, low, high in band:
+        if not 0 < cr <= 1 or cr <= prev_cr:
+            errors.append(f"experience band: cr {cr} not increasing in (0, 1]")
+        prev_cr = cr
+        if not (math.isfinite(low) and math.isfinite(high) and low <= high):
+            errors.append(f"experience band: bad interval ({low}, {high}) at {cr}")
+    return errors
+
+
+def reference_rows(groups=None):
+    """Flatten GROUPS to one dict per literature number, source included."""
+    groups = GROUPS if groups is None else groups
+    rows = []
+    for key, group in groups.items():
+        for name, method in group["methods"].items():
+            for cr, psnr_db, ssim in method["rows"]:
+                rows.append({
+                    "group": key,
+                    "group_label": group["label"],
+                    "comparable_within": group["comparable_within"],
+                    "protocol": group["protocol"],
+                    "method": name,
+                    "source": method["source"],
+                    "cr": cr,
+                    "psnr_db": psnr_db,
+                    "ssim": ssim,  # None = not reported by the source
+                })
+    return rows
+
+
+def reference_csv(groups=None):
+    """CSV text of reference_rows(); unreported SSIM stays an empty cell."""
+    rows = reference_rows(groups)
+    out = io.StringIO(newline="")
+    writer = csv.DictWriter(out, fieldnames=list(rows[0]) if rows else [
+        "group", "group_label", "comparable_within", "protocol", "method",
+        "source", "cr", "psnr_db", "ssim"])
+    writer.writeheader()
+    for row in rows:
+        writer.writerow({**row, "ssim": "" if row["ssim"] is None else row["ssim"]})
+    return out.getvalue()
