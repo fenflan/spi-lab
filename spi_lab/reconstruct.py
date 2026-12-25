@@ -1,6 +1,6 @@
 """Classical compressive-sensing reconstruction demo (numpy only).
 
-Pipeline: image -> 8x8 blocks -> Gaussian measurements y = Phi @ x_block ->
+Pipeline: image -> 16x16 blocks (default) -> Gaussian measurements y = Phi @ x_block ->
 OMP in the 2-D DCT domain (or FISTA with an L1 penalty on DCT coeffs).
 This is a teaching baseline, deliberately far below learned methods; its
 PSNR-vs-sampling-rate curve shows *why* the field moved to learned sampling.
@@ -28,7 +28,10 @@ def synthetic_image(size=64):
 
 
 def psnr(a, b, peak=1.0):
-    mse = float(np.mean((np.asarray(a) - np.asarray(b)) ** 2))
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if a.shape != b.shape:
+        raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
+    mse = float(np.mean((a - b) ** 2))
     if mse == 0:
         return float("inf")
     return 10.0 * np.log10(peak ** 2 / mse)
@@ -63,6 +66,13 @@ def reconstruct(img, cr, method="omp", block=16, seed=0):
     """
     if not 0 < cr <= 1:
         raise ValueError("cr must be in (0, 1]")
+    if method not in ("omp", "fista"):
+        raise ValueError(f"unknown method {method!r}")
+    img = np.asarray(img, float)
+    if img.ndim != 2:
+        raise ValueError("img must be a 2-D grayscale array")
+    if not isinstance(block, int) or block < 1:
+        raise ValueError("block must be a positive int")
     h, w = img.shape
     if h % block or w % block:
         raise ValueError("image size must be a multiple of block")
@@ -105,6 +115,10 @@ def _fista_l1(A, y, lam=0.05, iters=1000):
 def ssim(a, b, peak=1.0):
     """SSIM with 11x11 Gaussian window (sigma=1.5), K1=0.01, K2=0.03."""
     a = np.asarray(a, float); b = np.asarray(b, float)
+    if a.shape != b.shape:
+        raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
+    if a.ndim != 2 or min(a.shape) <= 10:
+        raise ValueError("ssim needs a 2-D image larger than the 11x11 window")
     ax = np.arange(-5, 6)
     g = np.exp(-ax ** 2 / (2 * 1.5 ** 2)); g /= g.sum()
     def blur(x):

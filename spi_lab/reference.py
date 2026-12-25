@@ -215,6 +215,42 @@ def reference_rows(groups=None):
     return rows
 
 
+def _md_escape(text):
+    return str(text).replace("|", "\\|").replace("\r\n", " ").replace("\n", " ")
+
+
+def reference_markdown(groups=None):
+    """Markdown tables of the reference data, one section per group.
+
+    Groups stay in separate sections with their protocol spelled out, so a
+    pasted table cannot silently invite cross-group comparison. SSIM a
+    source did not report renders as "not reported", never a number.
+    """
+    groups = GROUPS if groups is None else groups
+    lines = ["# spi-lab reference tables", "",
+             "Compare within a group only; protocols differ between groups.",
+             ""]
+    for group in groups.values():
+        lines.append(f"## {_md_escape(group['label'])}")
+        lines.append("")
+        lines.append(f"Protocol: {_md_escape(group['protocol'])}")
+        if not group.get("comparable_within"):
+            lines.append("")
+            lines.append("Note: rows in this group are single test images, "
+                         "not a dataset average.")
+        lines.append("")
+        lines.append("| Method | CR | PSNR (dB) | SSIM | Source |")
+        lines.append("|---|---|---|---|---|")
+        for name, method in group["methods"].items():
+            for cr, psnr_db, ssim in method["rows"]:
+                ssim_cell = "not reported" if ssim is None else f"{ssim:g}"
+                lines.append(
+                    f"| {_md_escape(name)} | {cr * 100:g}% | {psnr_db:g} "
+                    f"| {ssim_cell} | {_md_escape(method['source'])} |")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def reference_csv(groups=None):
     """CSV text of reference_rows(); unreported SSIM stays an empty cell."""
     rows = reference_rows(groups)

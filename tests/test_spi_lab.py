@@ -5,7 +5,8 @@ import io
 import numpy as np
 from spi_lab import (GROUPS, experience_psnr, expected_real_psnr,
                      synthetic_image, reconstruct, psnr, ssim, metrics_curve,
-                     validate_reference, reference_rows, reference_csv)
+                     validate_reference, reference_rows, reference_csv,
+                     reference_markdown)
 
 def test_experience_band_monotonic_and_anchored():
     assert experience_psnr(0.01) == (22.0, 23.0)
@@ -65,6 +66,49 @@ def test_reference_validation_catches_bad_rows():
     assert any("ssim" in e for e in errors)
     assert any("not strictly increasing" in e for e in errors)
     assert any("psnr" in e for e in errors)
+
+def test_reference_markdown_grouped_with_protocols():
+    md = reference_markdown()
+    # One section per group, protocol spelled out, sources carried along.
+    for g in GROUPS.values():
+        assert f"## {g['label']}" in md
+        assert g["protocol"] in md
+        for m in g["methods"].values():
+            assert m["source"] in md
+    assert "Compare within a group only" in md
+    # Every literature number appears exactly once as a table row.
+    data_rows = [ln for ln in md.splitlines()
+                 if ln.startswith("| ") and "Method" not in ln
+                 and "---" not in ln]
+    expected = sum(len(m["rows"]) for g in GROUPS.values()
+                   for m in g["methods"].values())
+    assert len(data_rows) == expected
+    # Unreported SSIM renders as text, never an invented number.
+    physical = [ln for ln in data_rows if "Hadamard" in ln]
+    assert physical and all("not reported" in ln for ln in physical)
+    assert "| CASNet | 25% | 35.67 | 0.959 |" in md
+
+def test_reference_markdown_escapes_pipes():
+    custom = {"g": {"label": "A|B", "protocol": "p|q",
+                    "comparable_within": True,
+                    "methods": {"M|x": {"source": "s|t",
+                                        "rows": [(0.1, 20.0, None)]}}}}
+    md = reference_markdown(groups=custom)
+    assert "## A\\|B" in md and "| M\\|x | 10% | 20 | not reported | s\\|t |" in md
+
+def test_metric_and_reconstruct_boundaries():
+    def raises(fn):
+        try:
+            fn()
+        except ValueError:
+            return True
+        return False
+    assert raises(lambda: psnr(np.zeros((4, 4)), np.zeros((4, 1))))
+    assert raises(lambda: ssim(np.zeros((8, 8)), np.zeros((8, 8))))
+    assert raises(lambda: ssim(np.zeros((32, 32)), np.zeros((32, 16))))
+    assert raises(lambda: reconstruct(synthetic_image(64), 0.25, method="bogus"))
+    assert raises(lambda: reconstruct(np.zeros((64, 64, 3)), 0.25))
+    assert raises(lambda: reconstruct(synthetic_image(64), 0.25, block=0))
 
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
