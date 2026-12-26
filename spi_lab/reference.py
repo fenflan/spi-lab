@@ -16,6 +16,7 @@ Reliability rules enforced here:
 """
 import csv
 import io
+import json
 import math
 
 # --- Empirical experience band: NO single source, do not cite as a result ---
@@ -262,3 +263,14 @@ def reference_csv(groups=None):
     for row in rows:
         writer.writerow({**row, "ssim": "" if row["ssim"] is None else row["ssim"]})
     return out.getvalue()
+
+
+def reference_json(groups=None, indent=2):
+    """JSON text of reference_rows(), one object per literature number.
+
+    Unlike the CSV export, types survive the round trip: ``cr``/``psnr_db``
+    stay numbers, ``comparable_within`` stays a boolean, and SSIM a source
+    did not report stays ``null`` -- never 0 and never an estimate.
+    """
+    return json.dumps(reference_rows(groups), indent=indent,
+                      ensure_ascii=False) + "\n"

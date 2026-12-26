@@ -1,12 +1,13 @@
 import copy
 import csv
 import io
+import json
 
 import numpy as np
 from spi_lab import (GROUPS, experience_psnr, expected_real_psnr,
                      synthetic_image, reconstruct, psnr, ssim, metrics_curve,
                      validate_reference, reference_rows, reference_csv,
-                     reference_markdown)
+                     reference_markdown, reference_json)
 
 def test_experience_band_monotonic_and_anchored():
     assert experience_psnr(0.01) == (22.0, 23.0)
@@ -95,6 +96,28 @@ def test_reference_markdown_escapes_pipes():
                                         "rows": [(0.1, 20.0, None)]}}}}
     md = reference_markdown(groups=custom)
     assert "## A\\|B" in md and "| M\\|x | 10% | 20 | not reported | s\\|t |" in md
+
+def test_reference_json_round_trip_preserves_types_and_null_ssim():
+    parsed = json.loads(reference_json())
+    # Exact round trip of the flattened rows: no number added or altered.
+    assert parsed == reference_rows()
+    assert all(isinstance(r["cr"], float) and isinstance(r["psnr_db"], float)
+               for r in parsed)
+    assert all(isinstance(r["comparable_within"], bool) for r in parsed)
+    # SSIM the source did not report is null, never 0 or an estimate.
+    physical = [r for r in parsed if r["group"] == "full_frame_physical_spi"]
+    assert physical and all(r["ssim"] is None for r in physical)
+    assert all(isinstance(r["ssim"], float) for r in parsed
+               if r["group"] == "block_learned_sampling")
+    assert reference_json().endswith("\n")
+    # Custom groups export too, compact form included.
+    custom = {"g": {"label": "L", "protocol": "P", "comparable_within": False,
+                    "methods": {"M": {"source": "S",
+                                      "rows": [(0.1, 20.0, None)]}}}}
+    assert json.loads(reference_json(groups=custom, indent=None)) == [
+        {"group": "g", "group_label": "L", "comparable_within": False,
+         "protocol": "P", "method": "M", "source": "S",
+         "cr": 0.1, "psnr_db": 20.0, "ssim": None}]
 
 def test_metric_and_reconstruct_boundaries():
     def raises(fn):

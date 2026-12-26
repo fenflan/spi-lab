@@ -72,12 +72,16 @@ included; SSIM a source did not report stays an empty cell) and validate
 the reference data before adding rows:
 
 ```python
-from spi_lab import reference_csv, reference_markdown, validate_reference
+from spi_lab import (reference_csv, reference_json, reference_markdown,
+                     validate_reference)
 assert validate_reference() == []
 open("reference.csv", "w", newline="").write(reference_csv())
+open("reference.json", "w").write(reference_json())
 open("reference.md", "w").write(reference_markdown())
 ```
 
+`reference_json()` is the machine-readable form of the same rows: types
+survive the round trip and unreported SSIM stays `null`, never 0.
 `reference_markdown()` renders one table per group with its protocol
 spelled out above it, so a pasted table keeps the "compare within a
 group only" context; unreported SSIM renders as `not reported`.
