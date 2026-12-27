@@ -106,10 +106,20 @@ GROUPS = {
 }
 
 
+def _is_number(value):
+    """True for a finite int/float; bools are not numbers here."""
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
 def experience_psnr(cr):
-    """(low, high) empirical PSNR band at ratio `cr`. NOT a citable result."""
-    if cr <= 0:
-        raise ValueError("sampling ratio must be positive")
+    """(low, high) empirical PSNR band at ratio `cr`. NOT a citable result.
+
+    Ratios inside (0, 1] but outside the anchored band clamp to the
+    nearest anchor; anything else (NaN, inf, cr > 1, bool, non-number)
+    raises ValueError instead of silently returning the top anchor."""
+    if not _is_number(cr) or not 0 < cr <= 1:
+        raise ValueError(f"sampling ratio must be a finite number in (0, 1], got {cr!r}")
     pts = EXPERIENCE_BAND
     if cr <= pts[0][0]:
         return pts[0][1], pts[0][2]
@@ -145,53 +155,76 @@ def validate_reference(groups=None, band=None):
     house rules mechanically -- every method needs a source, every group
     a protocol, ratios strictly increasing within (0, 1], finite PSNR,
     and SSIM either None (not reported, never estimated) or in [-1, 1].
+    Malformed shapes (non-dict groups/methods, string rows, bool or NaN
+    numbers) are reported as errors, never raised.
     """
     groups = GROUPS if groups is None else groups
     band = EXPERIENCE_BAND if band is None else band
     errors = []
-    if not groups:
-        errors.append("no groups defined")
+    if not isinstance(groups, dict) or not groups:
+        errors.append("groups: no groups defined (expected a non-empty dict)")
+        groups = groups if isinstance(groups, dict) else {}
     for key, group in groups.items():
+        if not isinstance(group, dict):
+            errors.append(f"{key}: group is not a dict")
+            continue
         for field in ("label", "protocol"):
-            if not str(group.get(field, "")).strip():
+            value = group.get(field)
+            if not isinstance(value, str) or not value.strip():
                 errors.append(f"{key}: missing {field}")
         if not isinstance(group.get("comparable_within"), bool):
             errors.append(f"{key}: comparable_within must be a bool")
-        methods = group.get("methods") or {}
-        if not methods:
+        methods = group.get("methods")
+        if not isinstance(methods, dict) or not methods:
             errors.append(f"{key}: no methods")
+            continue
         for name, method in methods.items():
             where = f"{key}/{name}"
-            if not str(method.get("source", "")).strip():
+            if not isinstance(method, dict):
+                errors.append(f"{where}: method is not a dict")
+                continue
+            source = method.get("source")
+            if not isinstance(source, str) or not source.strip():
                 errors.append(f"{where}: missing source")
-            rows = method.get("rows") or []
-            if not rows:
-                errors.append(f"{where}: no rows")
+            rows = method.get("rows")
+            if not isinstance(rows, (list, tuple)) or not rows:
+                errors.append(f"{where}: no rows (expected a list of "
+                              "(cr, psnr, ssim) rows)")
+                continue
             prev_cr = 0.0
             for row in rows:
-                if len(row) != 3:
+                if not isinstance(row, (list, tuple)) or len(row) != 3:
                     errors.append(f"{where}: row {row!r} is not (cr, psnr, ssim)")
                     continue
                 cr, psnr_db, ssim = row
-                if not (isinstance(cr, (int, float)) and 0 < cr <= 1):
+                if not (_is_number(cr) and 0 < cr <= 1):
                     errors.append(f"{where}: cr {cr!r} not in (0, 1]")
                 elif cr <= prev_cr:
                     errors.append(f"{where}: cr {cr} not strictly increasing")
                 else:
                     prev_cr = cr
-                if not (isinstance(psnr_db, (int, float))
-                        and math.isfinite(psnr_db)):
+                if not _is_number(psnr_db):
                     errors.append(f"{where}: psnr {psnr_db!r} is not finite")
                 if ssim is not None and not (
-                        isinstance(ssim, (int, float)) and -1 <= ssim <= 1):
+                        _is_number(ssim) and -1 <= ssim <= 1):
                     errors.append(f"{where}: ssim {ssim!r} not None or in [-1, 1]")
+    if not isinstance(band, (list, tuple)) or not band:
+        errors.append("experience band: expected a non-empty list of "
+                      "(cr, low, high) anchors")
+        return errors
     prev_cr = 0.0
-    for cr, low, high in band:
-        if not 0 < cr <= 1 or cr <= prev_cr:
-            errors.append(f"experience band: cr {cr} not increasing in (0, 1]")
-        prev_cr = cr
-        if not (math.isfinite(low) and math.isfinite(high) and low <= high):
-            errors.append(f"experience band: bad interval ({low}, {high}) at {cr}")
+    for anchor in band:
+        if not isinstance(anchor, (list, tuple)) or len(anchor) != 3:
+            errors.append(f"experience band: anchor {anchor!r} is not "
+                          "(cr, low, high)")
+            continue
+        cr, low, high = anchor
+        if not (_is_number(cr) and 0 < cr <= 1) or cr <= prev_cr:
+            errors.append(f"experience band: cr {cr!r} not increasing in (0, 1]")
+        else:
+            prev_cr = cr
+        if not (_is_number(low) and _is_number(high) and low <= high):
+            errors.append(f"experience band: bad interval ({low!r}, {high!r}) at {cr!r}")
     return errors
 
 

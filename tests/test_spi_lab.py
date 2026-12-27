@@ -119,6 +119,47 @@ def test_reference_json_round_trip_preserves_types_and_null_ssim():
          "protocol": "P", "method": "M", "source": "S",
          "cr": 0.1, "psnr_db": 20.0, "ssim": None}]
 
+def test_experience_band_rejects_invalid_ratio():
+    # NaN used to fall through to an AssertionError; inf / cr > 1 / True
+    # silently clamped to the top of the band. A sampling ratio is a
+    # finite number in (0, 1] -- anything else is a caller bug.
+    for bad in (float("nan"), float("inf"), 1.5, True, "0.1", None):
+        try:
+            experience_psnr(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"experience_psnr({bad!r}) did not raise")
+    # Ratios inside (0, 1] but outside the anchored range still clamp.
+    assert experience_psnr(0.001) == experience_psnr(0.01)
+    assert experience_psnr(1.0) == experience_psnr(0.50)
+
+def test_reference_validation_reports_malformed_structure():
+    # The validator is the contributor-facing gate: malformed shapes must
+    # come back as error strings, never crash it, and bools are not numbers
+    # (a (True, True, True) row used to validate clean).
+    cases = [
+        ({"groups": [1]}, "groups"),
+        ({"groups": {"g": "x"}}, "g"),
+        ({"groups": {"g": {"label": "L", "protocol": "P",
+                           "comparable_within": True,
+                           "methods": {"M": "x"}}}}, "g/M"),
+        ({"groups": {"g": {"label": "L", "protocol": "P",
+                           "comparable_within": True,
+                           "methods": {"M": {"source": "S",
+                                             "rows": "abc"}}}}}, "rows"),
+        ({"groups": {"g": {"label": "L", "protocol": "P",
+                           "comparable_within": True,
+                           "methods": {"M": {"source": "S",
+                                             "rows": [(True, True, True)]}}}}},
+         "cr"),
+        ({"band": [(0.1, 20.0)]}, "experience band"),
+        ({"band": "nope"}, "experience band"),
+        ({"band": [(True, 20.0, 21.0)]}, "experience band"),
+    ]
+    for kwargs, needle in cases:
+        errors = validate_reference(**kwargs)
+        assert errors and any(needle in e for e in errors), (kwargs, errors)
+
 def test_metric_and_reconstruct_boundaries():
     def raises(fn):
         try:
