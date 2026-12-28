@@ -285,8 +285,25 @@ def reference_markdown(groups=None):
     return "\n".join(lines)
 
 
+def _csv_safe(value):
+    """Neutralise spreadsheet formula injection in a text cell.
+
+    Labels/protocols/sources are contributor-supplied text; a cell starting
+    with = + - @ (after optional leading whitespace, which spreadsheets
+    skip) would execute as a formula when the CSV is opened in Excel or
+    Sheets. Prefixing an apostrophe forces text interpretation. Numbers
+    and booleans pass through untouched, so no literature value changes.
+    """
+    if isinstance(value, str) and value.lstrip(" \t\r\n")[:1] in (
+            "=", "+", "-", "@", "|", "%"):
+        return "'" + value
+    return value
+
+
 def reference_csv(groups=None):
-    """CSV text of reference_rows(); unreported SSIM stays an empty cell."""
+    """CSV text of reference_rows(); unreported SSIM stays an empty cell.
+
+    Text cells are formula-injection-safe (see _csv_safe)."""
     rows = reference_rows(groups)
     out = io.StringIO(newline="")
     writer = csv.DictWriter(out, fieldnames=list(rows[0]) if rows else [
@@ -294,7 +311,8 @@ def reference_csv(groups=None):
         "source", "cr", "psnr_db", "ssim"])
     writer.writeheader()
     for row in rows:
-        writer.writerow({**row, "ssim": "" if row["ssim"] is None else row["ssim"]})
+        writer.writerow({k: _csv_safe("" if k == "ssim" and v is None else v)
+                         for k, v in row.items()})
     return out.getvalue()
 
 

@@ -174,7 +174,29 @@ def test_metric_and_reconstruct_boundaries():
     assert raises(lambda: reconstruct(np.zeros((64, 64, 3)), 0.25))
     assert raises(lambda: reconstruct(synthetic_image(64), 0.25, block=0))
 
+
+def test_reference_csv_neutralises_formula_injection():
+    # Contributor text starting with = + - @ executes as a spreadsheet
+    # formula when the CSV is opened; it must be forced to text, while
+    # the numeric literature values stay exactly as reported.
+    custom = {"g": {"label": "=2+5+cmd|' /C calc'!A0",
+                    "protocol": " @SUM(1+1)",
+                    "comparable_within": True,
+                    "methods": {"+evil": {"source": "-2+3",
+                                          "rows": [(0.1, 20.0, None)]}}}}
+    parsed = list(csv.DictReader(io.StringIO(reference_csv(groups=custom))))
+    assert parsed[0]["group_label"].startswith("'=")
+    assert parsed[0]["protocol"].startswith("' @")
+    assert parsed[0]["method"] == "'+evil"
+    assert parsed[0]["source"] == "'-2+3"
+    assert parsed[0]["cr"] == "0.1" and parsed[0]["psnr_db"] == "20.0"
+    assert parsed[0]["ssim"] == ""  # still empty, never estimated
+    # Ordinary text is untouched.
+    assert all(not r["source"].startswith("'")
+               for r in csv.DictReader(io.StringIO(reference_csv())))
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
             fn(); print("ok", name)
+
