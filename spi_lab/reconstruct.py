@@ -5,7 +5,28 @@ OMP in the 2-D DCT domain (or FISTA with an L1 penalty on DCT coeffs).
 This is a teaching baseline, deliberately far below learned methods; its
 PSNR-vs-sampling-rate curve shows *why* the field moved to learned sampling.
 """
+import math
+
 import numpy as np
+
+
+def _is_finite_number(value):
+    """True for a finite int/float/numpy scalar; bools are not numbers."""
+    return (isinstance(value, (int, float, np.integer, np.floating))
+            and not isinstance(value, bool)
+            and math.isfinite(float(value)))
+
+
+def _check_peak(peak):
+    if not _is_finite_number(peak) or peak <= 0:
+        raise ValueError(f"peak must be a finite number > 0, got {peak!r}")
+
+
+def _check_finite(a, name):
+    if a.size == 0:
+        raise ValueError(f"{name} must not be empty")
+    if not np.isfinite(a).all():
+        raise ValueError(f"{name} must contain only finite values")
 
 
 def dct_matrix(n):
@@ -28,9 +49,12 @@ def synthetic_image(size=64):
 
 
 def psnr(a, b, peak=1.0):
+    _check_peak(peak)
     a, b = np.asarray(a, float), np.asarray(b, float)
     if a.shape != b.shape:
         raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
+    _check_finite(a, "a")
+    _check_finite(b, "b")
     mse = float(np.mean((a - b) ** 2))
     if mse == 0:
         return float("inf")
@@ -64,15 +88,18 @@ def reconstruct(img, cr, method="omp", block=16, seed=0):
     method: "omp" (DCT-domain OMP) or "fista" (FISTA, L1 on DCT coeffs).
     Returns the reconstructed image clipped to [0, 1].
     """
-    if not 0 < cr <= 1:
-        raise ValueError("cr must be in (0, 1]")
+    if not _is_finite_number(cr) or not 0 < cr <= 1:
+        raise ValueError(f"cr must be a finite number in (0, 1], got {cr!r}")
     if method not in ("omp", "fista"):
         raise ValueError(f"unknown method {method!r}")
     img = np.asarray(img, float)
     if img.ndim != 2:
         raise ValueError("img must be a 2-D grayscale array")
-    if not isinstance(block, int) or block < 1:
+    _check_finite(img, "img")
+    if (not isinstance(block, (int, np.integer))
+            or isinstance(block, bool) or block < 1):
         raise ValueError("block must be a positive int")
+    block = int(block)
     h, w = img.shape
     if h % block or w % block:
         raise ValueError("image size must be a multiple of block")
@@ -114,11 +141,14 @@ def _fista_l1(A, y, lam=0.05, iters=1000):
 
 def ssim(a, b, peak=1.0):
     """SSIM with 11x11 Gaussian window (sigma=1.5), K1=0.01, K2=0.03."""
+    _check_peak(peak)
     a = np.asarray(a, float); b = np.asarray(b, float)
     if a.shape != b.shape:
         raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
     if a.ndim != 2 or min(a.shape) <= 10:
         raise ValueError("ssim needs a 2-D image larger than the 11x11 window")
+    _check_finite(a, "a")
+    _check_finite(b, "b")
     ax = np.arange(-5, 6)
     g = np.exp(-ax ** 2 / (2 * 1.5 ** 2)); g /= g.sum()
     def blur(x):

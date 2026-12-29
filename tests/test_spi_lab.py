@@ -195,6 +195,39 @@ def test_reference_csv_neutralises_formula_injection():
     assert all(not r["source"].startswith("'")
                for r in csv.DictReader(io.StringIO(reference_csv())))
 
+def test_nonfinite_and_invalid_numeric_inputs_raise():
+    # NaN/inf pixels used to propagate silently into a NaN reconstruction
+    # and NaN metrics; peak=0 made psnr return -inf with only a warning;
+    # cr=True was accepted as cr=1 and cr="0.25" raised TypeError, not
+    # the ValueError every other bad argument raises.
+    def raises(fn):
+        try:
+            fn()
+        except ValueError:
+            return True
+        return False
+    img = synthetic_image(32)
+    nan_img = img.copy(); nan_img[0, 0] = np.nan
+    inf_img = np.full((32, 32), np.inf)
+    assert raises(lambda: reconstruct(nan_img, 0.25))
+    assert raises(lambda: reconstruct(inf_img, 0.25))
+    assert raises(lambda: reconstruct(np.zeros((0, 0)), 0.25))
+    assert raises(lambda: reconstruct(img, True))
+    assert raises(lambda: reconstruct(img, "0.25"))
+    assert raises(lambda: reconstruct(img, float("nan")))
+    assert raises(lambda: reconstruct(img, 0.25, block=True))
+    assert raises(lambda: psnr(nan_img, img))
+    assert raises(lambda: psnr(np.zeros((0, 0)), np.zeros((0, 0))))
+    assert raises(lambda: psnr(img, img, peak=0))
+    assert raises(lambda: psnr(img, img, peak=-1.0))
+    assert raises(lambda: psnr(img, img, peak=float("nan")))
+    assert raises(lambda: ssim(nan_img, img))
+    assert raises(lambda: ssim(img, img, peak=0))
+    assert raises(lambda: ssim(img, img, peak=float("inf")))
+    # Valid calls are unaffected, numpy scalars included.
+    assert np.isfinite(reconstruct(img, np.float64(0.25))).all()
+    assert psnr(img, img, peak=np.float64(1.0)) == float("inf")
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
