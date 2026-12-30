@@ -22,6 +22,21 @@ def _check_peak(peak):
         raise ValueError(f"peak must be a finite number > 0, got {peak!r}")
 
 
+def _as_real_array(value, name):
+    """Float array from `value`, rejecting complex input.
+
+    np.asarray(complex_img, float) only warns (ComplexWarning) and drops
+    the imaginary part, so psnr(img + 1j*img, img) returned inf and
+    ssim returned 1.0 -- claiming different images were identical.
+    Grayscale inputs are real; callers with complex data must take
+    .real/.imag/abs explicitly instead of losing half of it silently.
+    """
+    arr = np.asarray(value)
+    if np.iscomplexobj(arr):
+        raise ValueError(f"{name} must be real-valued, got complex input")
+    return arr.astype(float, copy=False)
+
+
 def _check_finite(a, name):
     if a.size == 0:
         raise ValueError(f"{name} must not be empty")
@@ -50,7 +65,7 @@ def synthetic_image(size=64):
 
 def psnr(a, b, peak=1.0):
     _check_peak(peak)
-    a, b = np.asarray(a, float), np.asarray(b, float)
+    a, b = _as_real_array(a, "a"), _as_real_array(b, "b")
     if a.shape != b.shape:
         raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
     _check_finite(a, "a")
@@ -92,7 +107,7 @@ def reconstruct(img, cr, method="omp", block=16, seed=0):
         raise ValueError(f"cr must be a finite number in (0, 1], got {cr!r}")
     if method not in ("omp", "fista"):
         raise ValueError(f"unknown method {method!r}")
-    img = np.asarray(img, float)
+    img = _as_real_array(img, "img")
     if img.ndim != 2:
         raise ValueError("img must be a 2-D grayscale array")
     _check_finite(img, "img")
@@ -142,7 +157,7 @@ def _fista_l1(A, y, lam=0.05, iters=1000):
 def ssim(a, b, peak=1.0):
     """SSIM with 11x11 Gaussian window (sigma=1.5), K1=0.01, K2=0.03."""
     _check_peak(peak)
-    a = np.asarray(a, float); b = np.asarray(b, float)
+    a = _as_real_array(a, "a"); b = _as_real_array(b, "b")
     if a.shape != b.shape:
         raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
     if a.ndim != 2 or min(a.shape) <= 10:

@@ -228,6 +228,31 @@ def test_nonfinite_and_invalid_numeric_inputs_raise():
     assert np.isfinite(reconstruct(img, np.float64(0.25))).all()
     assert psnr(img, img, peak=np.float64(1.0)) == float("inf")
 
+def test_complex_inputs_raise_instead_of_dropping_imaginary_part():
+    # np.asarray(complex_img, float) only warned and discarded the
+    # imaginary part: psnr(img + 1j*img, img) was inf and ssim was 1.0,
+    # claiming two different images were identical, and reconstruct
+    # silently rebuilt only the real part. Grayscale data is real --
+    # complex input is a caller bug and must raise ValueError.
+    def raises(fn):
+        try:
+            fn()
+        except ValueError:
+            return True
+        return False
+    img = synthetic_image(32)
+    assert raises(lambda: psnr(img + 1j * img, img))
+    assert raises(lambda: psnr(img, img + 1j))
+    assert raises(lambda: ssim(img + 1j, img))
+    assert raises(lambda: reconstruct(img + 5j, 0.25))
+    # Even zero imaginary part is rejected: taking .real is the caller's
+    # explicit choice, not something to guess at.
+    assert raises(lambda: psnr(img.astype(complex), img))
+    # Real inputs (arrays and plain lists) are unaffected.
+    assert psnr(img, img) == float("inf")
+    assert abs(ssim(img, img) - 1.0) < 1e-6
+    assert np.isfinite(reconstruct(img.tolist(), 0.25)).all()
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
