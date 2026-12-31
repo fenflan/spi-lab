@@ -101,7 +101,8 @@ def reconstruct(img, cr, method="omp", block=16, seed=0):
     """Reconstruct `img` from Gaussian block measurements at ratio `cr`.
 
     method: "omp" (DCT-domain OMP) or "fista" (FISTA, L1 on DCT coeffs).
-    Returns the reconstructed image clipped to [0, 1].
+    `img` must be grayscale with values in [0, 1] (scale 8-bit images by
+    1/255 first); returns the reconstruction clipped to [0, 1].
     """
     if not _is_finite_number(cr) or not 0 < cr <= 1:
         raise ValueError(f"cr must be a finite number in (0, 1], got {cr!r}")
@@ -111,6 +112,17 @@ def reconstruct(img, cr, method="omp", block=16, seed=0):
     if img.ndim != 2:
         raise ValueError("img must be a 2-D grayscale array")
     _check_finite(img, "img")
+    # The output is clipped to [0, 1] and FISTA's lambda is tuned for that
+    # scale, so an out-of-range input (e.g. a 0-255 8-bit image, or a
+    # zero-centred one) used to be silently destroyed by the clip --
+    # reconstruct(img * 255) returned a near-white image, PSNR 7.5 dB
+    # instead of 22.7 dB, with no error. Reject it; rescaling is the
+    # caller's explicit choice. A hair of tolerance covers float
+    # round-off in images that are nominally in [0, 1].
+    if img.min() < -1e-9 or img.max() > 1.0 + 1e-9:
+        raise ValueError(
+            f"img values must lie in [0, 1], got range "
+            f"[{img.min():g}, {img.max():g}] (scale 8-bit images by 1/255)")
     if (not isinstance(block, (int, np.integer))
             or isinstance(block, bool) or block < 1):
         raise ValueError("block must be a positive int")

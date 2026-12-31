@@ -253,6 +253,31 @@ def test_complex_inputs_raise_instead_of_dropping_imaginary_part():
     assert abs(ssim(img, img) - 1.0) < 1e-6
     assert np.isfinite(reconstruct(img.tolist(), 0.25)).all()
 
+def test_reconstruct_rejects_out_of_range_image():
+    # The reconstruction is clipped to [0, 1], so a standard 0-255 8-bit
+    # image (or a zero-centred one) used to be silently destroyed by the
+    # clip: reconstruct(img * 255) returned a near-white image at 7.5 dB
+    # instead of the 22.7 dB the same image scores in [0, 1], no error.
+    def raises(fn):
+        try:
+            fn()
+        except ValueError:
+            return True
+        return False
+    img = synthetic_image(64)
+    assert raises(lambda: reconstruct(img * 255, 0.5))
+    assert raises(lambda: reconstruct(img * 255, 0.5, method="fista"))
+    assert raises(lambda: reconstruct(img - 0.5, 0.5))
+    assert raises(lambda: reconstruct(img + 0.5, 0.5))
+    # In-range inputs are unaffected, endpoints and float round-off
+    # included; rescaling an 8-bit image by 1/255 works as before.
+    assert np.isfinite(reconstruct(img, 0.5)).all()
+    assert np.isfinite(reconstruct(np.zeros((32, 32)), 0.5)).all()
+    assert np.isfinite(reconstruct(np.ones((32, 32)), 0.5)).all()
+    assert np.isfinite(reconstruct(img * (1 + 1e-12), 0.5)).all()
+    rec = reconstruct((img * 255).round() / 255.0, 0.5)
+    assert psnr(img, rec) > 20
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
