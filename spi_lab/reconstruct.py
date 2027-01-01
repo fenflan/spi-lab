@@ -70,10 +70,22 @@ def psnr(a, b, peak=1.0):
         raise ValueError(f"shape mismatch: {a.shape} vs {b.shape}")
     _check_finite(a, "a")
     _check_finite(b, "b")
-    mse = float(np.mean((a - b) ** 2))
-    if mse == 0:
+    # Compute in the log domain on a rescaled difference. The direct
+    # 10*log10(peak**2 / mean((a-b)**2)) over/underflows for finite but
+    # extreme inputs: peak=1e200 raised OverflowError, a difference equal
+    # to peak=1e-308 returned inf (claiming identical images) instead of
+    # 0 dB, and a=1e308 vs b=-1e308 returned -inf. Halving first is exact
+    # and cannot overflow; scaling by the largest |difference| keeps the
+    # mean square in (0, 1], so every log below is of a finite positive
+    # number. mse = (2*scale)**2 * mean((d/scale)**2).
+    d = a / 2.0 - b / 2.0
+    scale = float(np.max(np.abs(d)))
+    if scale == 0:
         return float("inf")
-    return 10.0 * np.log10(peak ** 2 / mse)
+    mean_sq = float(np.mean((d / scale) ** 2))
+    return (20.0 * (math.log10(float(peak)) - math.log10(scale)
+                    - math.log10(2.0))
+            - 10.0 * math.log10(mean_sq))
 
 
 def _omp(A, y, sparsity):
@@ -176,18 +188,40 @@ def ssim(a, b, peak=1.0):
         raise ValueError("ssim needs a 2-D image larger than the 11x11 window")
     _check_finite(a, "a")
     _check_finite(b, "b")
+    # SSIM is unchanged when a, b and peak are scaled by a common factor
+    # (means scale linearly, variances and c1/c2 quadratically), so scale
+    # the largest magnitude to 1 first. Unscaled, finite but extreme
+    # inputs overflowed the squares: identical constant images at 1e200
+    # returned NaN, peak=1e308 raised OverflowError, and the same image
+    # pair at 1e-150 scale returned NaN instead of the unscaled value.
+    scale = max(float(np.max(np.abs(a))), float(np.max(np.abs(b))),
+                float(peak))
+    a, b, peak = a / scale, b / scale, float(peak) / scale
     ax = np.arange(-5, 6)
     g = np.exp(-ax ** 2 / (2 * 1.5 ** 2)); g /= g.sum()
     def blur(x):
         x = np.apply_along_axis(lambda r: np.convolve(np.pad(r, 5, mode="edge"), g, "valid"), 1, x)
         return np.apply_along_axis(lambda r: np.convolve(np.pad(r, 5, mode="edge"), g, "valid"), 0, x)
     mu_a, mu_b = blur(a), blur(b)
-    va = blur(a * a) - mu_a ** 2
-    vb = blur(b * b) - mu_b ** 2
-    cov = blur(a * b) - mu_a * mu_b
+    # Variances cannot be negative; the subtraction can round to a tiny
+    # negative value for near-constant windows. Clamp them, and clamp the
+    # covariance to its Cauchy-Schwarz bound, so rounding alone cannot
+    # push SSIM outside [-1, 1].
+    va = np.maximum(blur(a * a) - mu_a ** 2, 0.0)
+    vb = np.maximum(blur(b * b) - mu_b ** 2, 0.0)
+    cov = np.clip(blur(a * b) - mu_a * mu_b,
+                  -np.sqrt(va * vb), np.sqrt(va * vb))
     c1, c2 = (0.01 * peak) ** 2, (0.03 * peak) ** 2
-    m = ((2 * mu_a * mu_b + c1) * (2 * cov + c2)
-         / ((mu_a ** 2 + mu_b ** 2 + c1) * (va + vb + c2)))
+    # A denominator can only be 0 when its numerator is 0 too (both means
+    # 0 with c1 underflowed to 0, or both variances 0 with c2 underflowed
+    # -- e.g. identical zero images at peak=1e-308, which used to return
+    # NaN). That factor's limit is 1, so default to 1 there.
+    lum = np.divide(2 * mu_a * mu_b + c1, mu_a ** 2 + mu_b ** 2 + c1,
+                    out=np.ones_like(mu_a),
+                    where=(mu_a ** 2 + mu_b ** 2 + c1) != 0)
+    cs = np.divide(2 * cov + c2, va + vb + c2,
+                   out=np.ones_like(va), where=(va + vb + c2) != 0)
+    m = lum * cs
     return float(m[5:-5, 5:-5].mean())
 
 

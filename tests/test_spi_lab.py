@@ -278,6 +278,43 @@ def test_reconstruct_rejects_out_of_range_image():
     rec = reconstruct((img * 255).round() / 255.0, 0.5)
     assert psnr(img, rec) > 20
 
+def test_metrics_do_not_overflow_on_extreme_finite_inputs():
+    # The direct formulas squared peak / pixels / differences, so finite
+    # but extreme inputs over- or underflowed: a difference equal to
+    # peak=1e-308 returned PSNR inf (claiming identical images) instead
+    # of 0 dB, peak=1e200 raised OverflowError, identical constant
+    # images at 1e200 returned SSIM NaN, and the same pair rescaled by
+    # 1e150 or 1e-150 returned NaN instead of the unscaled SSIM.
+    img = synthetic_image(32)
+    # Overflow / invalid / divide-by-zero must not occur; underflow to
+    # zero for values negligible next to the scale is benign and ignored.
+    with np.errstate(over="raise", invalid="raise", divide="raise",
+                     under="ignore"):
+        for scale in (1e-308, 1e-200, 1.0, 1e200, 1e308):
+            # Difference == peak at any scale is exactly 0 dB.
+            assert abs(psnr(np.zeros((2, 2)), np.full((2, 2), scale),
+                            peak=scale)) < 1e-9
+        assert abs(psnr(np.zeros((2, 2)), np.ones((2, 2)),
+                        peak=1e308) - 6160.0) < 1e-9
+        assert abs(psnr(np.full((2, 2), 1e308),
+                        np.full((2, 2), -1e308)) + 6166.02059991328) < 1e-9
+        assert psnr(np.full((2, 2), 1e308),
+                    np.full((2, 2), 1e308)) == float("inf")
+        # Identical images score SSIM 1 at any scale / peak.
+        for value, peak in ((1e200, 1.0), (1e200, 1e200),
+                            (1e-200, 1e-200), (0.0, 1e-308)):
+            const = np.full((32, 32), value)
+            assert ssim(const, const, peak=peak) == 1.0
+        assert ssim(img, img, peak=1e308) == 1.0
+        # SSIM is scale-invariant when peak scales with the images.
+        base = ssim(img, img + 0.1)
+        for scale in (255.0, 1e150, 1e-150):
+            assert abs(ssim(img * scale, (img + 0.1) * scale,
+                            peak=scale) - base) < 1e-9
+    # Ordinary-scale values are unchanged.
+    assert abs(psnr(img, img + 0.1) - 20.0) < 1e-9
+    assert abs(base - 0.9637710928881748) < 1e-12
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
