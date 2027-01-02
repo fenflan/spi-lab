@@ -315,6 +315,28 @@ def test_metrics_do_not_overflow_on_extreme_finite_inputs():
     assert abs(psnr(img, img + 0.1) - 20.0) < 1e-9
     assert abs(base - 0.9637710928881748) < 1e-12
 
+def test_synthetic_image_rejects_non_integer_size():
+    # A float size used to slip through np.mgrid slicing and silently
+    # return an image of a different size than requested
+    # (synthetic_image(64.5) was 65x65, synthetic_image(63.5) was 64x64),
+    # True meant 1x1, 0 meant an empty image, and "64" raised
+    # AttributeError from numpy internals. Size is a positive int, the
+    # same contract reconstruct already enforces for `block`.
+    def raises(fn):
+        try:
+            fn()
+        except ValueError:
+            return True
+        return False
+    for bad in (64.5, 63.5, 0, -5, True, "64", None, float("nan")):
+        assert raises(lambda bad=bad: synthetic_image(bad)), bad
+    assert raises(lambda: metrics_curve((0.25,), size=63.5))
+    # Valid sizes are unaffected, numpy integers included, and the
+    # returned shape is exactly the size asked for.
+    assert synthetic_image(32).shape == (32, 32)
+    assert synthetic_image(np.int64(16)).shape == (16, 16)
+    assert synthetic_image(1).shape == (1, 1)
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

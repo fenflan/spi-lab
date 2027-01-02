@@ -44,8 +44,24 @@ def _check_finite(a, name):
         raise ValueError(f"{name} must contain only finite values")
 
 
+def _check_positive_int(value, name):
+    """`value` as a plain int, rejecting bools/floats/strings.
+
+    Sizes and block lengths are counts: a float used to slip through
+    np.mgrid/np.arange slicing and silently change the dimension
+    (synthetic_image(64.5) returned 65x65, dct_matrix(2.5) a
+    non-orthonormal 3x3), and a string raised AttributeError from
+    numpy internals instead of the ValueError bad arguments raise
+    everywhere else here."""
+    if (not isinstance(value, (int, np.integer))
+            or isinstance(value, bool) or value < 1):
+        raise ValueError(f"{name} must be a positive int")
+    return int(value)
+
+
 def dct_matrix(n):
     """Orthonormal DCT-II basis matrix (n x n)."""
+    n = _check_positive_int(n, "n")
     k = np.arange(n)[:, None]
     i = np.arange(n)[None, :]
     m = np.cos(np.pi * (2 * i + 1) * k / (2 * n)) * np.sqrt(2.0 / n)
@@ -55,6 +71,7 @@ def dct_matrix(n):
 
 def synthetic_image(size=64):
     """Deterministic phantom: smooth background + sharp shapes, in [0, 1]."""
+    size = _check_positive_int(size, "size")
     yy, xx = np.mgrid[0:size, 0:size].astype(float)
     img = 0.25 + 0.2 * np.sin(xx / size * np.pi) * np.cos(yy / size * np.pi)
     img[(yy - size * 0.35) ** 2 + (xx - size * 0.35) ** 2 < (size * 0.18) ** 2] = 0.9
@@ -135,10 +152,7 @@ def reconstruct(img, cr, method="omp", block=16, seed=0):
         raise ValueError(
             f"img values must lie in [0, 1], got range "
             f"[{img.min():g}, {img.max():g}] (scale 8-bit images by 1/255)")
-    if (not isinstance(block, (int, np.integer))
-            or isinstance(block, bool) or block < 1):
-        raise ValueError("block must be a positive int")
-    block = int(block)
+    block = _check_positive_int(block, "block")
     h, w = img.shape
     if h % block or w % block:
         raise ValueError("image size must be a multiple of block")
